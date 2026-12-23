@@ -873,15 +873,32 @@ public class MainActivity extends Activity {
     }
 
     void newSessionDialog() {
-        if (remote == null) {
+        Remote target = remote;
+        if (target == null) {
             return;
         }
-        remote.folders(folders -> remote.handoffs(handoffs -> newSessionDialog(folders, handoffs)));
+        target.folders(folders -> {
+            if (remote != target) {
+                return;
+            }
+            org.json.JSONArray topics = target.topics;
+            if (topics != null) {
+                newSessionDialog(folders, null, topics);
+            } else {
+                target.handoffs(handoffs -> {
+                    if (remote == target) {
+                        newSessionDialog(folders, handoffs, null);
+                    }
+                });
+            }
+        });
     }
 
-    void newSessionDialog(org.json.JSONArray folders, org.json.JSONArray handoffs) {
+    void newSessionDialog(org.json.JSONArray folders, org.json.JSONArray handoffs, org.json.JSONArray topics) {
         {
-            if (folders.length() == 0) {
+            Remote target = remote;
+            boolean topicMode = topics != null;
+            if (!topicMode && folders.length() == 0) {
                 toast("Quill Desktop has no folders to start a session in.");
                 return;
             }
@@ -893,7 +910,12 @@ public class MainActivity extends Activity {
             TextView preview = label("");
             String[] resume = {null};
             android.app.AlertDialog[] dlg = {null};
-            if (kmem) {
+            if (topicMode) {
+                col.addView(label("Topic name"));
+                name.setSingleLine(true);
+                name.setContentDescription("Topic name");
+                col.addView(name);
+            } else if (kmem) {
                 col.addView(label("Name"));
                 name.setHint("Name, e.g. Quill Android");
                 name.setSingleLine(true);
@@ -982,52 +1004,113 @@ public class MainActivity extends Activity {
                     col.addView(rg);
                 }
             }
-            android.widget.Spinner folder = spinner(col, "Folder", names(folders, "name"));
+            LinearLayout folderRow = new LinearLayout(this);
+            folderRow.setOrientation(LinearLayout.VERTICAL);
+            android.widget.Spinner folder = spinner(folderRow, "Folder", names(folders, "name"));
+            col.addView(folderRow);
+            org.json.JSONObject models = remote.models;
+            org.json.JSONObject modes = remote.modes;
+            String online = SessionLaunch.ONLINE;
+            String local = SessionLaunch.localBackend(list(models.optJSONArray(SessionLaunch.DIRECT_LOCAL)),
+                    list(models.optJSONArray(SessionLaunch.LEGACY_LOCAL)));
             android.widget.RadioGroup backend = new android.widget.RadioGroup(this);
             backend.setOrientation(LinearLayout.HORIZONTAL);
-            for (String b : new String[]{"online", "local"}) {
+            for (String b : new String[]{online, local}) {
                 android.widget.RadioButton rb = new android.widget.RadioButton(this);
-                rb.setText(b.equals("online") ? "Online" : "Local");
+                rb.setText(online.equals(b) ? "Online" : "Local");
                 rb.setTag(b);
                 rb.setId(View.generateViewId());
-                rb.setEnabled(b.equals("online") || remote.models.optJSONArray("local") != null && remote.models.optJSONArray("local").length() > 0);
+                rb.setEnabled(b != null);
                 backend.addView(rb);
-                if (b.equals("online")) {
+                if (online.equals(b)) {
                     backend.check(rb.getId());
                 }
             }
             col.addView(label("Backend"));
             col.addView(backend);
-            android.widget.Spinner model = spinner(col, "Model", list(remote.models.optJSONArray("online")));
-            android.widget.Spinner mode = spinner(col, "Mode", list(remote.modes.optJSONArray("online")));
+            android.widget.Spinner model = spinner(col, "Model", list(models.optJSONArray(online)));
+            android.widget.Spinner mode = spinner(col, "Mode", list(modes.optJSONArray(online)));
+            folderRow.setVisibility(folders.length() == 0 ? View.GONE : View.VISIBLE);
             backend.setOnCheckedChangeListener((g, id) -> {
-                String b = String.valueOf(g.findViewById(id).getTag());
-                fill(model, list(remote.models.optJSONArray(b)));
-                fill(mode, list(remote.modes.optJSONArray(b)));
+                String b = (String) g.findViewById(id).getTag();
+                fill(model, list(models.optJSONArray(b)));
+                fill(mode, list(modes.optJSONArray(b)));
+                boolean showFolder = folders.length() > 0 && !SessionLaunch.usesDesktopWorkspace(topicMode, b);
+                folderRow.setVisibility(showFolder ? View.VISIBLE : View.GONE);
             });
             android.widget.ScrollView sv = new android.widget.ScrollView(this);
             sv.addView(col);
-            dlg[0] = new android.app.AlertDialog.Builder(this)
-                    .setTitle("New session")
+            android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this)
+                    .setTitle(topicMode ? "New topic" : "New session")
                     .setView(sv)
-                    .setPositiveButton("Start", (d, w) -> {
-                        String b = String.valueOf(backend.findViewById(backend.getCheckedRadioButtonId()).getTag());
-                        org.json.JSONObject f = folders.optJSONObject(folder.getSelectedItemPosition());
-                        if (f == null || model.getSelectedItem() == null || mode.getSelectedItem() == null) {
-                            return;
-                        }
-                        org.json.JSONObject start = null;
-                        if (kmem) {
-                            start = resume[0] != null
-                                    ? PhoneApi.obj("kmem", "resume", "name", resume[0])
-                                    : PhoneApi.obj("kmem", "new", "title", name.getText().toString().trim());
-                        }
-                        remote.newSession(f.optString("path"), b, String.valueOf(model.getSelectedItem()), String.valueOf(mode.getSelectedItem()), start);
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .create();
+                    .setPositiveButton("Start", null)
+                    .setNegativeButton("Cancel", null);
+            if (topicMode && topics.length() > 0) {
+                builder.setNeutralButton("Open topic", (d, w) -> openTopicDialog(target, topics));
+            }
+            dlg[0] = builder.create();
             Touch.watch(dlg[0]).show();
+            dlg[0].getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                if (remote != target) {
+                    dlg[0].dismiss();
+                    return;
+                }
+                String b = (String) backend.findViewById(backend.getCheckedRadioButtonId()).getTag();
+                org.json.JSONObject f = folders.optJSONObject(folder.getSelectedItemPosition());
+                if (model.getSelectedItem() == null || mode.getSelectedItem() == null) {
+                    toast("Select a model and mode to start.");
+                    return;
+                }
+                if (!topicMode && f == null) {
+                    toast("Select a folder to start.");
+                    return;
+                }
+                String path = f == null ? null : f.optString("path");
+                String selectedModel = String.valueOf(model.getSelectedItem());
+                String selectedMode = String.valueOf(mode.getSelectedItem());
+                String title = name.getText().toString().trim();
+                if (topicMode) {
+                    if (title.isEmpty()) {
+                        name.setError("Enter a topic name.");
+                        return;
+                    }
+                    target.newTopic(title, path, b, selectedModel, selectedMode, this::onTopicOpened);
+                } else {
+                    org.json.JSONObject start = null;
+                    if (kmem) {
+                        start = resume[0] != null
+                                ? PhoneApi.obj("kmem", "resume", "name", resume[0])
+                                : PhoneApi.obj("kmem", "new", "title", title);
+                    }
+                    target.newSession(path, b, selectedModel, selectedMode, start);
+                }
+                dlg[0].dismiss();
+            });
         }
+    }
+
+    void openTopicDialog(Remote target, org.json.JSONArray topics) {
+        if (remote != target) {
+            return;
+        }
+        java.util.List<String> slugs = new java.util.ArrayList<>();
+        java.util.List<String> titles = new java.util.ArrayList<>();
+        for (int i = 0; i < topics.length(); i++) {
+            org.json.JSONObject topic = topics.optJSONObject(i);
+            if (topic != null && !topic.optString("slug").isEmpty()) {
+                String slug = topic.optString("slug");
+                slugs.add(slug);
+                titles.add(topic.optString("title", slug));
+            }
+        }
+        Touch.show(new android.app.AlertDialog.Builder(this)
+                .setTitle("Open topic")
+                .setItems(titles.toArray(new String[0]), (d, which) -> {
+                    if (remote == target) {
+                        target.openTopic(slugs.get(which), this::onTopicOpened);
+                    }
+                })
+                .setNegativeButton("Cancel", null));
     }
 
     /** Long-press on a saved kmem handoff: resume it or move it to the kmem recycle bin (emptying stays on Quill Desktop). */

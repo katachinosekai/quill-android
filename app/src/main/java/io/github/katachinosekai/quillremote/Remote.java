@@ -68,6 +68,7 @@ final class Remote implements ChatView.Actions {
     JSONObject usage;
     JSONObject models = new JSONObject();
     JSONObject modes = new JSONObject();
+    volatile JSONArray topics; // null when the sessions snapshot does not advertise topic mode
     JSONArray projects = new JSONArray();
     /** Quill Desktop's session switches ("Ask before building", "Coordinate with subagents"); null = not supported. */
     volatile JSONObject settings;
@@ -511,6 +512,7 @@ final class Remote implements ChatView.Actions {
         if (o.optJSONArray("projects") != null) {
             projects = o.optJSONArray("projects");
         }
+        topics = o.optJSONArray("topics");
         setSettings(o.optJSONObject("settings"));
         actions.clear();
         JSONArray acts = o.optJSONArray("actions");
@@ -596,6 +598,9 @@ final class Remote implements ChatView.Actions {
                     list = true;
                     break;
                 }
+                case "topics":
+                    topics = c.optJSONArray("topics");
+                    break;
                 case "usage":
                     usage = c.optJSONObject("usage");
                     list = true;
@@ -1387,19 +1392,37 @@ final class Remote implements ChatView.Actions {
     }
 
     void newSession(String folder, String backend, String model, String mode, JSONObject start) {
-        write("new session", () -> {
-            PhoneApi.Reply r = api.newSession(folder, backend, model, mode, start);
-            JSONObject s = r.ok() ? r.body.optJSONObject("session") : null;
-            if (s != null) {
-                synchronized (Remote.this) {
-                    replace(s);
-                }
-                publish();
-                String id = s.optString("id");
-                ui.post(() -> open(id));
+        write("new session", () -> api.newSession(folder, backend, model, mode, start), this::openCreatedSession);
+    }
+
+    void newTopic(String title, String folder, String backend, String model, String mode,
+                  java.util.function.Consumer<JSONObject> onOperator) {
+        write("new topic", () -> api.newTopic(title, folder, backend, model, mode),
+                r -> openTopicResult(r, onOperator));
+    }
+
+    void openTopic(String slug, java.util.function.Consumer<JSONObject> onOperator) {
+        write("open topic", () -> api.openTopic(slug), r -> openTopicResult(r, onOperator));
+    }
+
+    void openTopicResult(PhoneApi.Reply r, java.util.function.Consumer<JSONObject> onOperator) {
+        if (r.body.optBoolean("operator")) {
+            ui.post(() -> onOperator.accept(r.body));
+        } else {
+            openCreatedSession(r);
+        }
+    }
+
+    void openCreatedSession(PhoneApi.Reply r) {
+        JSONObject s = r.body.optJSONObject("session");
+        if (s != null) {
+            synchronized (this) {
+                replace(s);
             }
-            return r;
-        });
+            publish();
+            String id = s.optString("id");
+            ui.post(() -> open(id));
+        }
     }
 
     @Override

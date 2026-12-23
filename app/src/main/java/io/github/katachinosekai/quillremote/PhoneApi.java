@@ -388,15 +388,11 @@ final class PhoneApi {
 
     /** Open a topic from the topic list: POST /phone/sessions/new {openTopic:{topic}}. Topic "quill" answers {operator, starting} and never a session. */
     Reply openTopic(String slug) {
-        JSONObject t = new JSONObject();
-        JSONObject b = new JSONObject();
-        try {
-            t.put("topic", slug);
-            b.put("openTopic", t);
-        } catch (JSONException e) {
-            return new Reply(0, null, false);
-        }
-        return post("/phone/sessions/new", b);
+        return post("/phone/sessions/new", new JSONObject(SessionLaunch.existingTopic(slug)));
+    }
+
+    Reply newTopic(String title, String folder, String backend, String model, String mode) {
+        return post("/phone/sessions/new", new JSONObject(SessionLaunch.newTopic(title, folder, backend, model, mode)));
     }
 
     /** The Quill operator (Quill Desktop 0.1.x+, hello.quillOperator): state, chat, changes and Undo. 503 quill_unavailable. */
