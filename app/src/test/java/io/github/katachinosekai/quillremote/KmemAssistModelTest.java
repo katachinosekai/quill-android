@@ -58,4 +58,11 @@ public class KmemAssistModelTest {
         assertFalse(KmemAssistModel.alreadyDone(409, "kmem_busy"));
         assertFalse(KmemAssistModel.alreadyDone(403, "stale"));
     }
+
+    @Test
+    public void backendSwitchResetsItemRevision() {
+        assertEquals(5, KmemAssistModel.itemRevision(100, 5, true));
+        assertEquals(100, KmemAssistModel.itemRevision(100, 5, false));
+        assertEquals(101, KmemAssistModel.itemRevision(100, 101, false));
+    }
 }

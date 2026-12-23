@@ -137,7 +137,12 @@ final class KmemAssistModel {
         return epoch != this.epoch || rev != this.rev;
     }
 
-    /** True if the reply code means the button was already taken by the other app. */
+    /** Revisions only increase within one transcript window. */
+    static long itemRevision(long previous, long incoming, boolean reset) {
+        return reset ? incoming : Math.max(previous, incoming);
+    }
+
+    /** True if the action belongs to an earlier state. */
     static boolean alreadyDone(int code, String error) {
         return code == 409 && "stale".equals(error);
     }

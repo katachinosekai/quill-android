@@ -7,8 +7,6 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 /**
  * The kmem assistant's chat on the phone (phase 2): ChatView.Actions that call /phone/kmem/assistant/* instead of the
@@ -51,6 +49,18 @@ final class KmemAssistant implements ChatView.Actions {
 
     PhoneApi.Reply opCall(String op, JSONObject body) {
         return quill ? remote.api.quillOp(op, body) : remote.api.kmemAssist(op, body);
+    }
+
+    static JSONObject actionBody(JSONObject body, KmemAssistModel shown) {
+        JSONObject payload = body == null ? new JSONObject() : body;
+        if (shown != null) {
+            try {
+                payload.put("operatorEpoch", shown.epoch);
+            } catch (JSONException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return payload;
     }
 
     /** Reload when the stream (or a tap) says the assistant changed; fresh = whole window. */
@@ -127,11 +137,13 @@ final class KmemAssistant implements ChatView.Actions {
 
     synchronized void apply(JSONObject o, boolean fresh) {
         KmemAssistModel m = KmemAssistModel.parse(o, key, System.currentTimeMillis());
-        if (fresh || epoch < 0 || o.optBoolean("reset") || o.optInt("epoch") != epoch) {
+        int nextEpoch = o.optInt("epoch");
+        boolean reset = fresh || epoch < 0 || o.optBoolean("reset") || nextEpoch != epoch;
+        if (reset) {
             items.clear();
         }
-        epoch = o.optInt("epoch");
-        rev = Math.max(rev, o.optLong("rev"));
+        rev = KmemAssistModel.itemRevision(rev, o.optLong("rev"), reset);
+        epoch = nextEpoch;
         JSONArray arr = o.optJSONArray("items");
         boolean broken = false;
         for (int i = 0; arr != null && i < arr.length(); i++) {
@@ -174,6 +186,9 @@ final class KmemAssistant implements ChatView.Actions {
         remote.postLatest(uiItems, () -> {
             boolean atEnd = chat.follow;
             chat.setItems(list);
+            if (model != null && m != null && model.epoch != m.epoch) {
+                chat.hiding.clear();
+            }
             chat.setQueue(q);
             setModel(m, b);
             if (atEnd) {
@@ -250,23 +265,12 @@ final class KmemAssistant implements ChatView.Actions {
         chat.setBusy(busy, line);
     }
 
-    /** Take the assistant object of a write's answer. */
-    void takeModel(JSONObject body) {
-        KmemAssistModel m = KmemAssistModel.parse(body, key, System.currentTimeMillis());
-        if (m != null) {
-            remote.ui.post(() -> setModel(m, busy));
-        }
-    }
-
-    /** One write. onOk runs on the work thread; failures toast; a stale 409 refreshes (the other app already did it). */
-    void write(String what, Supplier<PhoneApi.Reply> call, Consumer<PhoneApi.Reply> onOk) {
+    /** Send an action for the conversation currently shown in the panel. */
+    void write(String what, String op, JSONObject body, KmemAssistModel shown, Runnable onStale) {
+        JSONObject payload = actionBody(body, shown);
         remote.work.execute(() -> {
-            PhoneApi.Reply r = call.get();
+            PhoneApi.Reply r = opCall(op, payload);
             if (r.ok()) {
-                takeModel(r.body);
-                if (onOk != null) {
-                    onOk.accept(r);
-                }
                 fetch(false);
                 return;
             }
@@ -276,7 +280,10 @@ final class KmemAssistant implements ChatView.Actions {
             }
             String msg;
             if (KmemAssistModel.alreadyDone(r.code, r.error())) {
-                msg = "Already handled (on Quill Desktop or another device).";
+                msg = "The operator changed or this action was already handled.";
+                if (onStale != null && "stale".equals(r.error())) {
+                    remote.ui.post(onStale);
+                }
                 fetch(false);
             } else if (r.code == 403 && "control_off".equals(r.error())) {
                 remote.control = false;
@@ -287,13 +294,17 @@ final class KmemAssistant implements ChatView.Actions {
             } else {
                 msg = what + " failed: " + r.error();
             }
-            remote.ui.post(() -> remote.host.toast(msg));
+            String notice = msg;
+            remote.ui.post(() -> remote.host.toast(notice));
         });
     }
 
     @Override
     public void send(String text) {
-        write("message", () -> opCall("send", PhoneApi.obj("text", text)), null);
+        write("message", "send", PhoneApi.obj("text", text), model, () -> {
+            chat.box.getText().insert(0, chat.box.length() == 0 ? text : text + "\n");
+            chat.saveDraft();
+        });
     }
 
     @Override
@@ -302,20 +313,25 @@ final class KmemAssistant implements ChatView.Actions {
         if (body == null) {
             return;
         }
-        write("answer", () -> opCall("answer", body), null);
+        write("answer", "answer", body, model, null);
     }
 
     @Override
     public void interrupt() {
-        write("stop", () -> opCall("interrupt", null), null);
+        write("stop", "interrupt", null, model, null);
     }
 
     @Override
     public void queueOp(String op, int index, String text) {
-        // Same optimistic handling as sessions: look the entry up by its text right before sending.
+        // Retarget a moved entry only while the fetched queue is from the rendered conversation.
+        KmemAssistModel shown = model;
         remote.work.execute(() -> {
             int at = -1;
             synchronized (this) {
+                if (shown != null && shown.epoch != epoch) {
+                    remote.ui.post(() -> chat.queueDone(text));
+                    return;
+                }
                 for (int i = 0; queue != null && i < queue.length(); i++) {
                     JSONObject e = queue.optJSONObject(i);
                     if (e != null && text.equals(e.optString("text"))) {
@@ -328,21 +344,10 @@ final class KmemAssistant implements ChatView.Actions {
                 remote.ui.post(() -> chat.queueDone(text));
                 return;
             }
-            PhoneApi.Reply r = opCall("queue/" + op, PhoneApi.obj("index", at, "text", text));
+            PhoneApi.Reply r = opCall("queue/" + op, actionBody(PhoneApi.obj("index", at, "text", text), shown));
             if (r.ok()) {
-                takeModel(r.body);
-                JSONArray q = r.body.optJSONArray("queue");
-                if (q != null) {
-                    synchronized (this) {
-                        queue = q;
-                    }
-                }
-                remote.ui.post(() -> {
-                    chat.queueDone(text);
-                    if (q != null) {
-                        chat.setQueue(q);
-                    }
-                });
+                remote.ui.post(() -> chat.queueDone(text));
+                fetch(false);
             } else {
                 remote.ui.post(() -> {
                     chat.queueFailed(text);
@@ -362,13 +367,13 @@ final class KmemAssistant implements ChatView.Actions {
         remote.touch();
     }
 
-    /** start, stop, restart or save (only offered ones are shown); the reply's assistant replaces the header. */
-    void lifecycle(String op, String what) {
-        write(what, () -> opCall(op, null), null);
+    /** Start, stop, restart or save, when offered by the displayed panel. */
+    void lifecycle(String op, KmemAssistModel shown) {
+        write(op, op, null, shown, null);
     }
 
     /** Answer the save-timeout question; a stale 409 just refreshes and the card goes away. */
-    void choose(int choice) {
-        write("choice", () -> opCall("choose", PhoneApi.obj("choice", choice)), null);
+    void choose(int choice, KmemAssistModel shown) {
+        write("choice", "choose", PhoneApi.obj("choice", choice), shown, null);
     }
 }

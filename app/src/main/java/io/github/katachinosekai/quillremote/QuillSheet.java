@@ -163,15 +163,15 @@ class QuillSheet {
             LinearLayout row = new LinearLayout(a);
             row.setPaddingRelative(0, a.dp(6), 0, 0);
             if (m.can("start")) {
-                row.addView(pill(m.button.isEmpty() ? "Start" : m.button, () -> assist.lifecycle("start", "start")));
+                row.addView(pill(m.button.isEmpty() ? "Start" : m.button, () -> assist.lifecycle("start", m)));
             }
             if (m.can("restart")) {
-                row.addView(pill("Restart", () -> assist.lifecycle("restart", "restart")));
+                row.addView(pill("Restart", () -> assist.lifecycle("restart", m)));
             }
             if (m.can("stop")) {
                 row.addView(pill("Stop", () -> Touch.show(new android.app.AlertDialog.Builder(a)
                         .setMessage("Stop the Quill operator? It runs its end-of-session check first.")
-                        .setPositiveButton("Stop", (d, i) -> assist.lifecycle("stop", "stop"))
+                        .setPositiveButton("Stop", (d, i) -> assist.lifecycle("stop", m))
                         .setNegativeButton("Cancel", null))));
             }
             if (row.getChildCount() > 0) {

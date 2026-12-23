@@ -395,19 +395,19 @@ class KmemScreen {
         LinearLayout row = new LinearLayout(a);
         boolean primaryLabel = !m.button.isEmpty();
         if (control && m.can("start")) {
-            row.addView(pill(primaryLabel ? m.button : "Start assistant", () -> assist.lifecycle("start", "start")));
+            row.addView(pill(primaryLabel ? m.button : "Start assistant", () -> assist.lifecycle("start", m)));
             primaryLabel = false;
         }
         if (control && m.can("restart")) {
-            row.addView(pill(primaryLabel ? m.button : "Restart", () -> assist.lifecycle("restart", "restart")));
+            row.addView(pill(primaryLabel ? m.button : "Restart", () -> assist.lifecycle("restart", m)));
         }
         if (control && m.can("save")) {
-            row.addView(pill("Save now", () -> assist.lifecycle("save", "save")));
+            row.addView(pill("Save now", () -> assist.lifecycle("save", m)));
         }
         if (control && m.can("stop")) {
             row.addView(pill("Stop assistant", () -> Touch.show(new android.app.AlertDialog.Builder(a)
                     .setMessage("Stop the kmem assistant? It saves its kmem handoff first (up to 60 s).")
-                    .setPositiveButton("Stop", (d, i) -> assist.lifecycle("stop", "stop"))
+                    .setPositiveButton("Stop", (d, i) -> assist.lifecycle("stop", m))
                     .setNegativeButton("Cancel", null)
                     )));
         }
@@ -430,7 +430,7 @@ class KmemScreen {
             card.addView(text(q.text, 14, MainActivity.TEXT, false));
             for (int i = 0; control && i < q.choices.size(); i++) {
                 int idx = i;
-                TextView b = pill(q.choices.get(i), () -> assist.choose(idx));
+                TextView b = pill(q.choices.get(i), () -> assist.choose(idx, m));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.topMargin = a.dp(6);
                 b.setGravity(Gravity.CENTER);
