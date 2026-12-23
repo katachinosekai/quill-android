@@ -185,10 +185,10 @@ final class KmemAssistant implements ChatView.Actions {
         boolean b = busy;
         remote.postLatest(uiItems, () -> {
             boolean atEnd = chat.follow;
-            chat.setItems(list);
             if (model != null && m != null && model.epoch != m.epoch) {
-                chat.hiding.clear();
+                chat.clear();
             }
+            chat.setItems(list);
             chat.setQueue(q);
             setModel(m, b);
             if (atEnd) {
