@@ -1010,9 +1010,15 @@ public class MainActivity extends Activity {
             col.addView(folderRow);
             org.json.JSONObject models = remote.models;
             org.json.JSONObject modes = remote.modes;
+            org.json.JSONArray directModels = models.optJSONArray(SessionLaunch.DIRECT_LOCAL);
+            // An empty array still identifies a Desktop that understands topic launch options.
+            boolean supportsTopicChoices = directModels != null;
+            boolean showChoices = !topicMode || supportsTopicChoices;
             String online = SessionLaunch.ONLINE;
-            String local = SessionLaunch.localBackend(list(models.optJSONArray(SessionLaunch.DIRECT_LOCAL)),
+            String local = SessionLaunch.localBackend(supportsTopicChoices ? list(directModels) : null,
                     list(models.optJSONArray(SessionLaunch.LEGACY_LOCAL)));
+            LinearLayout choices = new LinearLayout(this);
+            choices.setOrientation(LinearLayout.VERTICAL);
             android.widget.RadioGroup backend = new android.widget.RadioGroup(this);
             backend.setOrientation(LinearLayout.HORIZONTAL);
             for (String b : new String[]{online, local}) {
@@ -1026,10 +1032,15 @@ public class MainActivity extends Activity {
                     backend.check(rb.getId());
                 }
             }
-            col.addView(label("Backend"));
-            col.addView(backend);
-            android.widget.Spinner model = spinner(col, "Model", list(models.optJSONArray(online)));
-            android.widget.Spinner mode = spinner(col, "Mode", list(modes.optJSONArray(online)));
+            choices.addView(label("Backend"));
+            choices.addView(backend);
+            android.widget.Spinner model = spinner(choices, "Model", list(models.optJSONArray(online)));
+            android.widget.Spinner mode = spinner(choices, "Mode", list(modes.optJSONArray(online)));
+            if (showChoices) {
+                col.addView(choices);
+            } else {
+                col.addView(label("Quill Desktop chooses the backend, model and mode for this topic."));
+            }
             folderRow.setVisibility(folders.length() == 0 ? View.GONE : View.VISIBLE);
             backend.setOnCheckedChangeListener((g, id) -> {
                 String b = (String) g.findViewById(id).getTag();
@@ -1057,7 +1068,7 @@ public class MainActivity extends Activity {
                 }
                 String b = (String) backend.findViewById(backend.getCheckedRadioButtonId()).getTag();
                 org.json.JSONObject f = folders.optJSONObject(folder.getSelectedItemPosition());
-                if (model.getSelectedItem() == null || mode.getSelectedItem() == null) {
+                if (showChoices && (model.getSelectedItem() == null || mode.getSelectedItem() == null)) {
                     toast("Select a model and mode to start.");
                     return;
                 }
@@ -1074,7 +1085,7 @@ public class MainActivity extends Activity {
                         name.setError("Enter a topic name.");
                         return;
                     }
-                    target.newTopic(title, path, b, selectedModel, selectedMode, this::onTopicOpened);
+                    target.newTopic(title, path, supportsTopicChoices, b, selectedModel, selectedMode, this::onTopicOpened);
                 } else {
                     org.json.JSONObject start = null;
                     if (kmem) {

@@ -1395,9 +1395,9 @@ final class Remote implements ChatView.Actions {
         write("new session", () -> api.newSession(folder, backend, model, mode, start), this::openCreatedSession);
     }
 
-    void newTopic(String title, String folder, String backend, String model, String mode,
+    void newTopic(String title, String folder, boolean supportsTopicChoices, String backend, String model, String mode,
                   java.util.function.Consumer<JSONObject> onOperator) {
-        write("new topic", () -> api.newTopic(title, folder, backend, model, mode),
+        write("new topic", () -> api.newTopic(title, folder, supportsTopicChoices, backend, model, mode),
                 r -> openTopicResult(r, onOperator));
     }
 

@@ -14,8 +14,8 @@ final class SessionLaunch {
     }
 
     static String localBackend(List<String> directModels, List<String> legacyModels) {
-        if (!directModels.isEmpty()) {
-            return DIRECT_LOCAL;
+        if (directModels != null) {
+            return directModels.isEmpty() ? null : DIRECT_LOCAL;
         }
         return legacyModels.isEmpty() ? null : LEGACY_LOCAL;
     }
@@ -24,13 +24,16 @@ final class SessionLaunch {
         return topicMode && DIRECT_LOCAL.equals(backend);
     }
 
-    static Map<String, Object> newTopic(String title, String folder, String backend, String model, String mode) {
+    static Map<String, Object> newTopic(String title, String folder, boolean supportsTopicChoices,
+                                        String backend, String model, String mode) {
         Map<String, Object> body = new HashMap<>();
         body.put("openTopic", Map.of("new", title));
-        body.put("backend", backend);
-        body.put("model", model);
-        body.put("mode", mode);
-        if (folder != null && !usesDesktopWorkspace(true, backend)) {
+        if (supportsTopicChoices) {
+            body.put("backend", backend);
+            body.put("model", model);
+            body.put("mode", mode);
+        }
+        if (folder != null && !(supportsTopicChoices && usesDesktopWorkspace(true, backend))) {
             body.put("folder", folder);
         }
         return body;

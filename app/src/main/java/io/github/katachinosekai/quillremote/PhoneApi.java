@@ -391,8 +391,9 @@ final class PhoneApi {
         return post("/phone/sessions/new", new JSONObject(SessionLaunch.existingTopic(slug)));
     }
 
-    Reply newTopic(String title, String folder, String backend, String model, String mode) {
-        return post("/phone/sessions/new", new JSONObject(SessionLaunch.newTopic(title, folder, backend, model, mode)));
+    Reply newTopic(String title, String folder, boolean supportsTopicChoices, String backend, String model, String mode) {
+        return post("/phone/sessions/new",
+                new JSONObject(SessionLaunch.newTopic(title, folder, supportsTopicChoices, backend, model, mode)));
     }
 
     /** The Quill operator (Quill Desktop 0.1.x+, hello.quillOperator): state, chat, changes and Undo. 503 quill_unavailable. */
