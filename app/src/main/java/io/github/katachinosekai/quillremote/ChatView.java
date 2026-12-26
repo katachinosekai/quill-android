@@ -1262,17 +1262,20 @@ final class ChatView extends LinearLayout {
             final boolean server = it.choices != null;
             final String key = it.seq + ":" + it.text.hashCode();
             final boolean active = !picked.contains(key) && (server ? it.choicesOpen : answerable);
-            LinearLayout row = new LinearLayout(getContext());
-            row.setPaddingRelative(0, dp(10), 0, 0);
+            LinearLayout choices = new LinearLayout(getContext());
+            choices.setOrientation(VERTICAL);
+            choices.setPaddingRelative(0, dp(10), 0, 0);
             final QuestionCards.ClickGuard guard = newGuard();
             final int mark = active ? -1 : Choices.picked(answerText.get(it.seq), opts);
             final List<TextView> btns = new ArrayList<>();
             for (int k = 0; k < opts.length; k++) {
                 final String o = opts[k];
                 final int index = k;
-                String btnText = Cut.ellipsize(o, 60, "…");
+                String btnText = k == rec ? o + Choices.RECOMMENDED : o;
                 // The recommended option says so and, while the buttons are live, is highlighted.
-                TextView b = k == rec ? (active ? highlighted(btnText + Choices.RECOMMENDED, MainActivity.ACCENT) : button(btnText + Choices.RECOMMENDED, MainActivity.ACCENT)) : button(btnText, MainActivity.ACCENT);
+                TextView b = active && k == rec ? highlighted(btnText, MainActivity.ACCENT) : button(btnText, MainActivity.ACCENT);
+                b.setGravity((centerChat ? Gravity.CENTER_HORIZONTAL : Gravity.START) | Gravity.CENTER_VERTICAL);
+                b.setMinHeight(dp(48));
                 btns.add(b);
                 if (active) {
                     b.setOnClickListener(v -> {
@@ -1294,14 +1297,14 @@ final class ChatView extends LinearLayout {
                         greyChoices(btns, index);
                     });
                 }
-                LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-                lp.setMarginEnd(dp(8));
-                row.addView(b, lp);
+                LayoutParams lp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+                lp.topMargin = k == 0 ? 0 : dp(8);
+                choices.addView(b, lp);
             }
             if (!active) {
                 greyChoices(btns, mark);
             }
-            col.addView(row);
+            col.addView(choices);
         }
         TextView when = stamp(it, centerChat ? Gravity.CENTER_HORIZONTAL : Gravity.START);
         if (when != null) {
