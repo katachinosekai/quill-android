@@ -1430,7 +1430,10 @@ final class ChatView extends LinearLayout {
     }
 
     void addButton(LinearLayout row, String text, int color, View.OnClickListener l) {
-        TextView b = button(text, color);
+        addButton(row, button(text, color), l);
+    }
+
+    void addButton(LinearLayout row, TextView b, View.OnClickListener l) {
         b.setOnClickListener(guarded(l));
         LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         lp.setMarginEnd(dp(8));
@@ -1599,26 +1602,36 @@ final class ChatView extends LinearLayout {
      * "Approve plan & send answers" sends planAnswers {id: value}; unanswered questions are left out ("no answer").
      */
     void planQuestions(LinearLayout c, Item it, EditText fb) {
-        c.addView(questionColumn(it.planQuestions, answers(it), true));
+        c.addView(questionColumn(it, answers(it), null));
         planButtons(c, it, fb);
     }
 
     void numberedQuestions(LinearLayout col, Item it) {
         Map<String, Object> ans = answers(it);
-        View questions = questionColumn(it.numberedQuestions, ans, it.numberedQuestionsOpen);
-        col.addView(questions);
         if (!it.numberedQuestionsOpen) {
+            View questions = questionColumn(it, ans, null);
             greyOut(questions);
+            col.addView(questions);
             return;
         }
-        QuestionCards.ClickGuard guard = newGuard();
-        addButton(buttons(col), "Send answers", GREEN, v -> {
-            if (actions == null || !guard.allows(android.os.SystemClock.uptimeMillis())) {
+        List<QuestionCards.Question> qs = QuestionCards.parseQuestions(Item.plain(it.numberedQuestions));
+        TextView sendAnswers = button("Send answers", GREEN);
+        Runnable updateSend = () -> {
+            boolean ready = !QuestionCards.numberedAnswers(qs, ans).isEmpty();
+            sendAnswers.setEnabled(ready);
+            sendAnswers.setAlpha(ready ? 1f : 0.5f);
+        };
+        col.addView(questionColumn(it, ans, updateSend));
+        updateSend.run();
+        newGuard();
+        addButton(buttons(col), sendAnswers, v -> {
+            Map<String, Object> payload = QuestionCards.numberedAnswers(qs, ans);
+            if (actions == null || payload.isEmpty()) {
                 return;
             }
             JSONObject extra = new JSONObject();
             try {
-                extra.put("seq", it.seq).put("planAnswers", answersJson(ans));
+                extra.put("seq", it.seq).put("planAnswers", toJson(payload));
             } catch (org.json.JSONException e) {
                 return;
             }
@@ -1626,7 +1639,10 @@ final class ChatView extends LinearLayout {
         });
     }
 
-    View questionColumn(JSONArray qs, Map<String, Object> ans, boolean active) {
+    View questionColumn(Item it, Map<String, Object> ans, Runnable onAnswerChanged) {
+        boolean numbered = "assistant".equals(it.kind);
+        JSONArray qs = numbered ? it.numberedQuestions : it.planQuestions;
+        boolean suggest = !numbered || it.numberedQuestionsOpen;
         // The questions form one column (Quill Desktop 1be563f): centered as a whole when centering is on, controls
         // left-aligned inside it; widths scale with the chat (Columns).
         LinearLayout qcol = new LinearLayout(getContext());
@@ -1649,7 +1665,8 @@ final class ChatView extends LinearLayout {
                 qwords.add(MarkdownView.words(qt.getPaint(), os.optString(k) + "  (recommended)"));
             }
             qcol.addView(qt);
-            questionControl(qcol, q, String.valueOf(q.opt("id")), num, ans, active);
+            String answerNumber = numbered ? num : String.valueOf(i + 1);
+            questionControl(qcol, q, String.valueOf(q.opt("id")), answerNumber, ans, suggest, onAnswerChanged);
         }
         Columns.Words[] qw = qwords.toArray(new Columns.Words[0]);
         return centerChat ? new ColumnView(getContext(), true, avail -> Columns.groupWidth(avail, qw, dp(48), dp(8)), qcol) : qcol;
@@ -1699,7 +1716,8 @@ final class ChatView extends LinearLayout {
      * A question's control, reading and writing ans: yesno → Yes/No, single → radio buttons, multi → checkboxes,
      * text → a text field; the recommended option starts picked (once, the first time this plan is drawn).
      */
-    void questionControl(LinearLayout into, JSONObject q, String qid, String number, Map<String, Object> ans, boolean suggest) {
+    void questionControl(LinearLayout into, JSONObject q, String qid, String number, Map<String, Object> ans,
+                         boolean suggest, Runnable onAnswerChanged) {
         JSONArray os = q.optJSONArray("options");
         int rec = q.optInt("recommended", -1);
         String kind = q.optString("kind");
@@ -1747,6 +1765,9 @@ final class ChatView extends LinearLayout {
                     rb.setOnCheckedChangeListener((b, on) -> {
                         if (on) {
                             ans.put(qid, value);
+                            if (onAnswerChanged != null) {
+                                onAnswerChanged.run();
+                            }
                         }
                     });
                 }
@@ -1772,6 +1793,9 @@ final class ChatView extends LinearLayout {
                             ans.remove(qid);
                         } else {
                             ans.put(qid, picked);
+                        }
+                        if (onAnswerChanged != null) {
+                            onAnswerChanged.run();
                         }
                     });
                     into.addView(cb);
@@ -1806,6 +1830,9 @@ final class ChatView extends LinearLayout {
                             ans.remove(qid);
                         } else {
                             ans.put(qid, t);
+                        }
+                        if (onAnswerChanged != null) {
+                            onAnswerChanged.run();
                         }
                     }
                 });
@@ -1904,7 +1931,7 @@ final class ChatView extends LinearLayout {
             ctl.setOrientation(VERTICAL);
             ctl.setPaddingRelative(dp(16), 0, 0, dp(6));
             if (q != null) {
-                questionControl(ctl, q, String.valueOf(q.opt("id")), String.valueOf(k + 1), ans, true);
+                questionControl(ctl, q, String.valueOf(q.opt("id")), String.valueOf(k + 1), ans, true, null);
             }
             col.addView(ctl);
             ctls.add(ctl);

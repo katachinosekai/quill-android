@@ -33,6 +33,25 @@ public class QuestionCardsTest {
     }
 
     @Test
+    public void numberedAnswersRequireValidChoicesButAllowBlankText() {
+        List<QuestionCards.Question> questions = QuestionCards.parseQuestions(Arrays.asList(
+                q("1", "Choose one", "single", "Yes", "No"), q("2", "Why?", "text")));
+        assertTrue(QuestionCards.numberedAnswers(questions, Map.of("2", "Reason")).isEmpty());
+        assertTrue(QuestionCards.numberedAnswers(questions, Map.of("1", 2, "2", "Reason")).isEmpty());
+        assertEquals(Map.of("1", 0), QuestionCards.numberedAnswers(questions, Map.of("1", 0, "2", "  ")));
+        assertEquals(Map.of("1", 1, "2", "Reason"),
+                QuestionCards.numberedAnswers(questions, Map.of("1", 1, "2", " Reason ", "3", "Stale")));
+    }
+
+    @Test
+    public void allTextNumberedQuestionsRequireAtLeastOneAnswer() {
+        List<QuestionCards.Question> questions = QuestionCards.parseQuestions(Arrays.asList(
+                q("1", "Where?", "text"), q("2", "When?", "text")));
+        assertTrue(QuestionCards.numberedAnswers(questions, Map.of("1", "  ")).isEmpty());
+        assertEquals(Map.of("2", "Tuesday"), QuestionCards.numberedAnswers(questions, Map.of("2", "Tuesday")));
+    }
+
+    @Test
     public void parseApproval() {
         QuestionCards.Approval a = QuestionCards.parseApproval(approvalMap());
         assertEquals(Arrays.asList("Yes", "No"), a.options);

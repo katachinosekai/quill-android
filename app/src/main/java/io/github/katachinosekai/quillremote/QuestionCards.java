@@ -118,6 +118,26 @@ final class QuestionCards {
         return out;
     }
 
+    /** Choice questions are required. Blank text answers are omitted. */
+    static Map<String, Object> numberedAnswers(List<Question> questions, Map<String, Object> answers) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        for (Question q : questions) {
+            Object value = answers.get(q.id);
+            if ("single".equals(q.kind)) {
+                if (!(value instanceof Integer) || (Integer) value < 0 || (Integer) value >= q.options.size()) {
+                    return java.util.Collections.emptyMap();
+                }
+                payload.put(q.id, value);
+            } else if ("text".equals(q.kind) && value instanceof String) {
+                String text = ((String) value).trim();
+                if (!text.isEmpty()) {
+                    payload.put(q.id, text);
+                }
+            }
+        }
+        return payload;
+    }
+
     /**
      * The assistant items that must not show quick-choice buttons: every one in a turn (the stretch between user
      * messages) that has a pending plan card, so the plan's card is the only one for its question set.
