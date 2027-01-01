@@ -61,6 +61,8 @@ final class ChatView extends LinearLayout {
         boolean canAllowAlways = true;
         JSONArray questions;
         JSONArray choices;
+        JSONArray numberedQuestions;
+        boolean numberedQuestionsOpen;
         /** The recommended one of choices (choicesRecommended; -1 = none). */
         int choicesRecommended = -1;
         /** Plan approval options (request.choices) and the recommended index (request.recommended, -1 = none). */
@@ -104,6 +106,8 @@ final class ChatView extends LinearLayout {
             }
             it.questions = req != null && req.has("questions") ? req.optJSONArray("questions") : o.optJSONArray("questions");
             it.choices = o.optJSONArray("choices");
+            it.numberedQuestions = o.optJSONArray("numberedQuestions");
+            it.numberedQuestionsOpen = o.optBoolean("numberedQuestionsOpen");
             it.choicesRecommended = o.optInt("choicesRecommended", -1);
             if (req != null && "plan".equals(it.kind)) {
                 it.planChoices = req.optJSONArray("choices");
@@ -115,6 +119,10 @@ final class ChatView extends LinearLayout {
             it.choicesOpen = o.optBoolean("choicesOpen", it.choices != null);
             it.diff = o.optJSONObject("diff");
             return it;
+        }
+
+        boolean hasNumberedQuestions() {
+            return numberedQuestions != null && numberedQuestions.length() > 0;
         }
 
         /** Plain Maps and Lists for JSON values (QuestionCards reads those), null for JSON null. */
@@ -144,7 +152,8 @@ final class ChatView extends LinearLayout {
             if ("plan".equals(kind) && (state.isEmpty() || "pending".equals(state))) {
                 return "plan|pending|" + planState + "|" + QuestionCards.setKey(text, planApproval, QuestionCards.parseQuestions(plain(planQuestions)));
             }
-            return kind + "|" + rev + "|" + text.length() + "|" + text.hashCode() + "|" + streaming + "|" + hasResult + "|" + state + "|" + result.length() + "|" + choicesOpen;
+            String base = kind + "|" + rev + "|" + text.length() + "|" + text.hashCode() + "|" + streaming + "|" + hasResult + "|" + state + "|" + result.length() + "|" + choicesOpen;
+            return hasNumberedQuestions() ? base + "|numbered|" + numberedQuestionsOpen + "|" + numberedQuestions : base;
         }
     }
 
@@ -782,7 +791,7 @@ final class ChatView extends LinearLayout {
     }
 
     void clear() {
-        planAns.clear();
+        cardAnswers.clear();
         planPlain.clear();
         faded.clear();
         settled = false;
@@ -896,7 +905,10 @@ final class ChatView extends LinearLayout {
                     + (hiddenPlans.contains(it.seq) ? "|hidden" : "") + ("plan".equals(it.kind) && planPlain.contains(it.seq) ? "|plain" : "");
             View old = views.get(it.seq);
             StreamView sv = streams.get(it.seq);
-            if (old != null && sv != null && "assistant".equals(it.kind) && (it.streaming || !sv.caughtUp(it.text)) && !expanded.contains(it.seq)) {
+            // A finished reply with numbered questions can be answered as soon as the server offers its controls.
+            boolean showNumbered = it.hasNumberedQuestions() && !it.streaming && !noQuick.contains(it.seq);
+            if (!showNumbered && old != null && sv != null && "assistant".equals(it.kind)
+                    && (it.streaming || !sv.caughtUp(it.text)) && !expanded.contains(it.seq)) {
                 if (list.indexOfChild(old) != i) {
                     list.removeView(old);
                     list.addView(old, i);
@@ -1027,7 +1039,7 @@ final class ChatView extends LinearLayout {
         }
         switch (it.kind) {
             case "assistant":
-                return it.choices == null || it.choices.length() == 0;
+                return !it.hasNumberedQuestions() && (it.choices == null || it.choices.length() == 0);
             case "user":
             case "thinking":
             case "error":
@@ -1241,7 +1253,7 @@ final class ChatView extends LinearLayout {
             col.addView(more, ml);
         }
         String[] opts = null;
-        if (noQuick.contains(it.seq) || it.streaming) {
+        if (noQuick.contains(it.seq) || it.streaming || it.hasNumberedQuestions()) {
             opts = null;
         } else if (it.choices != null) {
             opts = new String[it.choices.length()];
@@ -1305,6 +1317,9 @@ final class ChatView extends LinearLayout {
                 greyChoices(btns, mark);
             }
             col.addView(choices);
+        }
+        if (it.hasNumberedQuestions() && !it.streaming && !noQuick.contains(it.seq)) {
+            numberedQuestions(col, it);
         }
         TextView when = stamp(it, centerChat ? Gravity.CENTER_HORIZONTAL : Gravity.START);
         if (when != null) {
@@ -1584,8 +1599,34 @@ final class ChatView extends LinearLayout {
      * "Approve plan & send answers" sends planAnswers {id: value}; unanswered questions are left out ("no answer").
      */
     void planQuestions(LinearLayout c, Item it, EditText fb) {
-        JSONArray qs = it.planQuestions;
+        c.addView(questionColumn(it.planQuestions, answers(it), true));
+        planButtons(c, it, fb);
+    }
+
+    void numberedQuestions(LinearLayout col, Item it) {
         Map<String, Object> ans = answers(it);
+        View questions = questionColumn(it.numberedQuestions, ans, it.numberedQuestionsOpen);
+        col.addView(questions);
+        if (!it.numberedQuestionsOpen) {
+            greyOut(questions);
+            return;
+        }
+        QuestionCards.ClickGuard guard = newGuard();
+        addButton(buttons(col), "Send answers", GREEN, v -> {
+            if (actions == null || !guard.allows(android.os.SystemClock.uptimeMillis())) {
+                return;
+            }
+            JSONObject extra = new JSONObject();
+            try {
+                extra.put("seq", it.seq).put("planAnswers", answersJson(ans));
+            } catch (org.json.JSONException e) {
+                return;
+            }
+            actions.answer("seq:" + it.seq, "answerQuestions", extra);
+        });
+    }
+
+    View questionColumn(JSONArray qs, Map<String, Object> ans, boolean active) {
         // The questions form one column (Quill Desktop 1be563f): centered as a whole when centering is on, controls
         // left-aligned inside it; widths scale with the chat (Columns).
         LinearLayout qcol = new LinearLayout(getContext());
@@ -1597,7 +1638,7 @@ final class ChatView extends LinearLayout {
                 continue;
             }
             // "num" = the question's own number in the plan (Quill Desktop, optional); else count from 1.
-            int num = q.optInt("num", 0) > 0 ? q.optInt("num") : i + 1;
+            String num = q.optInt("num", 0) > 0 ? q.optString("num") : String.valueOf(i + 1);
             TextView qt = label("", MainActivity.TEXT, 15);
             qt.setText(MarkdownView.inline(getContext(), num + ". " + q.optString("text"))); // keeps inline code
             qt.setPaddingRelative(0, dp(12), 0, dp(4));
@@ -1608,15 +1649,14 @@ final class ChatView extends LinearLayout {
                 qwords.add(MarkdownView.words(qt.getPaint(), os.optString(k) + "  (recommended)"));
             }
             qcol.addView(qt);
-            planControl(qcol, q, i, ans);
+            questionControl(qcol, q, String.valueOf(q.opt("id")), num, ans, active);
         }
         Columns.Words[] qw = qwords.toArray(new Columns.Words[0]);
-        c.addView(centerChat ? new ColumnView(getContext(), true, avail -> Columns.groupWidth(avail, qw, dp(48), dp(8)), qcol) : qcol);
-        planButtons(c, it, fb);
+        return centerChat ? new ColumnView(getContext(), true, avail -> Columns.groupWidth(avail, qw, dp(48), dp(8)), qcol) : qcol;
     }
 
-    /** One plan's answers, shared by the card and the overlay (Quill Desktop: both views share one answers map). */
-    final Map<String, Map<String, Object>> planAns = new HashMap<>();
+    /** Draft answers keyed by item sequence, shared by its card and overlay. */
+    final Map<Integer, Map<String, Object>> cardAnswers = new HashMap<>();
     /** The plan's "Changes (optional)" text, kept in its answers map so a redraw doesn't lose it. */
     static final String CHANGES = "changes:";
 
@@ -1651,20 +1691,19 @@ final class ChatView extends LinearLayout {
     /** Plans the user switched to "Show as written" (the reply as written plus the card). */
     final java.util.Set<Integer> planPlain = new java.util.HashSet<>();
 
-    Map<String, Object> answers(Item plan) {
-        return planAns.computeIfAbsent("seq:" + plan.seq, k -> new HashMap<>());
+    Map<String, Object> answers(Item it) {
+        return cardAnswers.computeIfAbsent(it.seq, k -> new HashMap<>());
     }
 
     /**
      * A question's control, reading and writing ans: yesno → Yes/No, single → radio buttons, multi → checkboxes,
      * text → a text field; the recommended option starts picked (once, the first time this plan is drawn).
      */
-    void planControl(LinearLayout into, JSONObject q, int index, Map<String, Object> ans) {
-        String qid = String.valueOf(q.opt("id"));
+    void questionControl(LinearLayout into, JSONObject q, String qid, String number, Map<String, Object> ans, boolean suggest) {
         JSONArray os = q.optJSONArray("options");
         int rec = q.optInt("recommended", -1);
         String kind = q.optString("kind");
-        if (!ans.containsKey(qid) && !ans.containsKey("seen:" + qid)) {
+        if (suggest && !ans.containsKey(qid) && !ans.containsKey("seen:" + qid)) {
             ans.put("seen:" + qid, Boolean.TRUE);
             if (rec >= 0 && "yesno".equals(kind)) {
                 ans.put(qid, rec == 0 ? "yes" : "no");
@@ -1742,7 +1781,7 @@ final class ChatView extends LinearLayout {
             default: {
                 EditText e = new EditText(getContext());
                 e.setHint("Your answer");
-                e.setContentDescription("Answer " + (index + 1));
+                e.setContentDescription("Answer " + number);
                 e.setTextColor(MainActivity.TEXT);
                 e.setHintTextColor(MainActivity.MUTED);
                 e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -1781,10 +1820,10 @@ final class ChatView extends LinearLayout {
     }
 
     /** The plan's answers as planAnswers {id: value}; unanswered questions are left out ("no answer"). */
-    JSONObject planAnswersJson(Item plan) {
+    static JSONObject answersJson(Map<String, Object> answers) {
         JSONObject out = new JSONObject();
         try {
-            for (Map.Entry<String, Object> e : answers(plan).entrySet()) {
+            for (Map.Entry<String, Object> e : answers.entrySet()) {
                 if (e.getKey().startsWith("seen:") || e.getKey().startsWith("approval:") || e.getKey().equals(CHANGES)) {
                     continue;
                 }
@@ -1865,7 +1904,7 @@ final class ChatView extends LinearLayout {
             ctl.setOrientation(VERTICAL);
             ctl.setPaddingRelative(dp(16), 0, 0, dp(6));
             if (q != null) {
-                planControl(ctl, q, k, ans);
+                questionControl(ctl, q, String.valueOf(q.opt("id")), String.valueOf(k + 1), ans, true);
             }
             col.addView(ctl);
             ctls.add(ctl);
@@ -1960,7 +1999,7 @@ final class ChatView extends LinearLayout {
         addButton(row, "Approve plan & send answers", GREEN, v -> {
             JSONObject extra = toJson(QuestionCards.goAheadExtras(null, fb.getText().toString()));
             try {
-                extra.put("planAnswers", planAnswersJson(it));
+                extra.put("planAnswers", answersJson(answers(it)));
             } catch (org.json.JSONException ignored) {
             }
             approve(it, extra);
@@ -2073,7 +2112,7 @@ final class ChatView extends LinearLayout {
             for (Map.Entry<String, Object> e : body.entrySet()) {
                 Object v = e.getValue();
                 if (e.getKey().equals("planAnswers")) {
-                    v = planAnswersJson(it);
+                    v = answersJson(answers(it));
                 }
                 extra.put(e.getKey(), v);
             }

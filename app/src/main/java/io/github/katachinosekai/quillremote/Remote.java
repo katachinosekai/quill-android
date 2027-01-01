@@ -1258,6 +1258,8 @@ final class Remote implements ChatView.Actions {
         try {
             if ("choice".equals(action)) {
                 body.put("seq", extra.optInt("seq")).put("index", extra.optInt("index"));
+            } else if ("answerQuestions".equals(action)) {
+                body.put("seq", extra.getInt("seq")).put("planAnswers", extra.getJSONObject("planAnswers"));
             } else {
                 body.put("requestId", requestId);
                 if (extra.has("answers")) {
