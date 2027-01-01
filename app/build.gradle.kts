@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.katachinosekai.quillremote"
         minSdk = 30
         targetSdk = 36
-        versionCode = (project.findProperty("qVersionCode") as String?)?.toInt() ?: 59
-        versionName = (project.findProperty("qVersionName") as String?) ?: "0.9.44"
+        versionCode = (project.findProperty("qVersionCode") as String?)?.toInt() ?: 60
+        versionName = (project.findProperty("qVersionName") as String?) ?: "0.9.45"
         manifestPlaceholders["appLabel"] = "Quill"
         manifestPlaceholders["linkHost"] = "claude.ai"
     }
